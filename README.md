@@ -8,7 +8,7 @@ A responsive web app that finds cafes near you (or any city) on an interactive m
 ## Features
 - 📍 Geolocation ("Near me") **or** search any place by name (Nominatim geocoding)
 - 🍽️ 6 place types: cafés, restaurants, fast food, bakeries, desserts, study spots (libraries / co-working)
-- 🗺️ 5 real-world map views: street, **satellite imagery**, terrain/topographic, light and dark, plus a **public-transport overlay**
+- 🗺️ 3 real-world map views: street, **satellite imagery** and terrain/topographic, plus a **public-transport overlay**
 - 📌 Clustered markers, "fit all results", scale bar; clicking a card focuses its marker and vice versa
 - 🏙️ One-click Google **Street View**, directions and Maps links for every place
 - 🔎 Live filters: Wi-Fi, outdoor, takeaway, vegan, wheelchair accessible, open now, saved, text search; sort by distance or name
