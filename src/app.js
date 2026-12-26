@@ -5,9 +5,12 @@
   const OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
   ];
   const DEFAULT_CENTER = { lat: 28.6139, lon: 77.209, label: "New Delhi" };
   const MAX_RESULTS = 400;
+  const RADIUS_STEPS = [500, 1000, 2000, 3000, 5000];
 
   const BASEMAPS = {
     street: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
@@ -35,6 +38,7 @@
     saved: new Set(store.get("saved", [])),
     activeId: null,
     requestSeq: 0,
+    notice: "",
     cache: new Map(),
   };
   function CategoryOrDefault(c) { return U.CATEGORIES[c] ? c : "cafe"; }
@@ -50,9 +54,13 @@
   };
 
   // ---------- map ----------
-  const map = L.map("map", { zoomControl: true }).setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lon], 14);
+  // maxZoom must be set up-front: the marker-cluster plugin reads it when the layer is added.
+  const map = L.map("map", { zoomControl: true, maxZoom: 20 }).setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lon], 14);
   L.control.scale({ imperial: false }).addTo(map);
-  const markerLayer = L.markerClusterGroup({ maxClusterRadius: 45, disableClusteringAtZoom: 17, showCoverageOnHover: false });
+  // Fall back to a plain layer group if the clustering plugin failed to load.
+  const markerLayer = typeof L.markerClusterGroup === "function"
+    ? L.markerClusterGroup({ maxClusterRadius: 45, disableClusteringAtZoom: 17, showCoverageOnHover: false })
+    : Object.assign(L.layerGroup(), { addLayers(ls) { ls.forEach((l) => this.addLayer(l)); }, zoomToShowLayer(l, cb) { cb(); } });
   map.addLayer(markerLayer);
   let originMarker = null;
   let baseLayer = null, labelLayer = null;
@@ -112,6 +120,9 @@
         });
         if (!res.ok) throw new Error(`Server responded ${res.status}`);
         const json = await res.json();
+        // Overpass reports overload/timeouts inside a 200 response with a 'remark'.
+        if (json.remark && (!json.elements || !json.elements.length)) throw new Error(String(json.remark).slice(0, 120));
+        if (!Array.isArray(json.elements)) throw new Error("Unexpected response");
         const places = U.sortCafes(json.elements.map((el) => U.normalizeElement(el, origin, category)).filter(Boolean))
           .slice(0, MAX_RESULTS);
         state.cache.set(key, places);
@@ -138,8 +149,21 @@
       .addTo(map).bindTooltip("Search centre");
 
     try {
-      const places = await fetchPlaces(origin, +els.radius.value, state.category);
+      let places = await fetchPlaces(origin, +els.radius.value, state.category);
       if (seq !== state.requestSeq) return;
+      // Nothing nearby? Widen the radius step by step (up to 5 km) instead of showing an empty list.
+      const startRadius = +els.radius.value;
+      while (!places.length) {
+        const next = RADIUS_STEPS.find((s) => s > +els.radius.value);
+        if (!next) break;
+        els.radius.value = String(next);
+        setStatus(`Nothing within ${startRadius >= 1000 ? startRadius / 1000 + " km" : startRadius + " m"} — trying ${next / 1000} km…`, false, cat().emoji);
+        map.setView([origin.lat, origin.lon], zoomFor(next));
+        places = await fetchPlaces(origin, next, state.category);
+        if (seq !== state.requestSeq) return;
+      }
+      const widened = +els.radius.value !== startRadius;
+      state.notice = widened && places.length ? `Widened search to ${+els.radius.value / 1000} km` : "";
       state.cafes = places;
       store.set("last", { lat: origin.lat, lon: origin.lon, label: state.originLabel });
       render();
@@ -201,7 +225,7 @@
     const places = visiblePlaces();
     els.list.innerHTML = places.map(cardHtml).join("");
     const noun = cat().label.toLowerCase();
-    els.count.textContent = state.cafes.length ? `${places.length} of ${state.cafes.length} ${noun}` : "";
+    els.count.textContent = state.cafes.length ? `${places.length} of ${state.cafes.length} ${noun}${state.notice ? " · " + state.notice : ""}` : "";
     if (state.cafes.length && !places.length) setStatus("Nothing matches these filters. Try turning some off.", false, "🔍");
     else if (state.cafes.length) setStatus("");
 
