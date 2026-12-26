@@ -1,0 +1,10 @@
+{
+  "name": "brewmap-cafe-finder",
+  "version": "1.0.0",
+  "description": "Cafe finder web app built with OpenStreetMap, Leaflet and the Overpass API",
+  "scripts": {
+    "start": "npx serve .",
+    "test": "node --test tests/"
+  },
+  "license": "MIT"
+}
