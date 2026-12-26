@@ -7,44 +7,78 @@
     "https://overpass.kumi.systems/api/interpreter",
   ];
   const DEFAULT_CENTER = { lat: 28.6139, lon: 77.209, label: "New Delhi" };
+  const MAX_RESULTS = 400;
+
+  const BASEMAPS = {
+    street: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' },
+    satellite: { url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", maxZoom: 19, attribution: "Tiles &copy; Esri &mdash; Maxar, Earthstar Geographics, and the GIS User Community", labels: true },
+    terrain: { url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", maxZoom: 17, attribution: '&copy; OpenStreetMap contributors, SRTM | &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' },
+    light: { url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", maxZoom: 20, attribution: '&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>' },
+    dark: { url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", maxZoom: 20, attribution: '&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>' },
+  };
+  const SATELLITE_LABELS = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+  const TRANSIT_URL = "https://tile.memomaps.de/tilegen/{z}/{x}/{y}.png";
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("brewmap:" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("brewmap:" + k, JSON.stringify(v)); } catch { /* ignore */ } },
+  };
 
   // ---------- state ----------
   const state = {
     origin: null,
+    originLabel: "",
+    category: CategoryOrDefault(store.get("category", "cafe")),
     cafes: [],
-    filters: { query: "", openNow: false, wifi: false, outdoor: false, takeaway: false, vegan: false, savedOnly: false },
+    filters: { query: "", openNow: false, wifi: false, outdoor: false, takeaway: false, vegan: false, wheelchair: false, savedOnly: false },
     sortBy: "distance",
-    saved: new Set(JSON.parse(localStorage.getItem("brewmap:saved") || "[]")),
+    saved: new Set(store.get("saved", [])),
     activeId: null,
     requestSeq: 0,
+    cache: new Map(),
   };
+  function CategoryOrDefault(c) { return U.CATEGORIES[c] ? c : "cafe"; }
+  const cat = () => U.CATEGORIES[state.category];
 
   // ---------- DOM ----------
   const $ = (id) => document.getElementById(id);
   const els = {
     form: $("searchForm"), place: $("placeInput"), locate: $("locateBtn"), radius: $("radius"),
     list: $("list"), status: $("status"), count: $("count"), sort: $("sortBy"),
-    nameFilter: $("nameFilter"), chips: $("chips"), theme: $("themeBtn"),
+    nameFilter: $("nameFilter"), chips: $("chips"), theme: $("themeBtn"), cats: $("categories"),
+    basemaps: $("basemaps"), transit: $("transitToggle"), fit: $("fitBtn"), panel: $("mapPanel"),
   };
 
   // ---------- map ----------
-  const map = L.map("map").setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lon], 14);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  }).addTo(map);
-  const markerLayer = L.layerGroup().addTo(map);
+  const map = L.map("map", { zoomControl: true }).setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lon], 14);
+  L.control.scale({ imperial: false }).addTo(map);
+  const markerLayer = L.markerClusterGroup({ maxClusterRadius: 45, disableClusteringAtZoom: 17, showCoverageOnHover: false });
+  map.addLayer(markerLayer);
   let originMarker = null;
+  let baseLayer = null, labelLayer = null;
+  const transitLayer = L.tileLayer(TRANSIT_URL, { maxZoom: 18, opacity: 0.85, attribution: 'Map &copy; <a href="https://memomaps.de">MeMoMaps</a>, <a href="https://www.openstreetmap.org/copyright">OSM</a>' });
   const markers = new Map();
+  L.DomEvent.disableClickPropagation(els.panel);
+  L.DomEvent.disableScrollPropagation(els.panel);
 
-  // ---------- helpers ----------
-  function setStatus(msg, isError = false) {
-    els.status.textContent = msg;
-    els.status.classList.toggle("error", isError);
+  function setBasemap(name) {
+    if (!BASEMAPS[name]) name = "street";
+    const b = BASEMAPS[name];
+    if (baseLayer) map.removeLayer(baseLayer);
+    if (labelLayer) { map.removeLayer(labelLayer); labelLayer = null; }
+    baseLayer = L.tileLayer(b.url, { maxZoom: b.maxZoom, maxNativeZoom: Math.min(b.maxZoom, 19), attribution: b.attribution, subdomains: "abc" }).addTo(map);
+    baseLayer.bringToBack();
+    if (b.labels) labelLayer = L.tileLayer(SATELLITE_LABELS, { maxZoom: 19, opacity: 0.9 }).addTo(map);
+    els.basemaps.querySelectorAll("button").forEach((btn) => btn.classList.toggle("active", btn.dataset.base === name));
+    store.set("basemap", name);
   }
 
-  function persistSaved() {
-    localStorage.setItem("brewmap:saved", JSON.stringify([...state.saved]));
+  // ---------- helpers ----------
+  function setStatus(msg, isError = false, icon = "") {
+    els.status.innerHTML = "";
+    if (icon) { const s = document.createElement("span"); s.className = "big"; s.textContent = icon; els.status.appendChild(s); }
+    els.status.appendChild(document.createTextNode(msg));
+    els.status.classList.toggle("error", isError);
   }
 
   async function fetchWithTimeout(url, opts = {}, ms = 30000) {
@@ -61,11 +95,13 @@
     if (!res.ok) throw new Error("Geocoding service is unavailable.");
     const data = await res.json();
     if (!data.length) throw new Error(`Couldn't find "${query}". Try a more specific place.`);
-    return { lat: +data[0].lat, lon: +data[0].lon, label: data[0].display_name };
+    return { lat: +data[0].lat, lon: +data[0].lon };
   }
 
-  async function fetchCafes(origin, radius) {
-    const body = "data=" + encodeURIComponent(U.buildOverpassQuery(origin.lat, origin.lon, radius));
+  async function fetchPlaces(origin, radius, category) {
+    const key = `${category}|${origin.lat.toFixed(4)},${origin.lon.toFixed(4)}|${radius}`;
+    if (state.cache.has(key)) return state.cache.get(key);
+    const body = "data=" + encodeURIComponent(U.buildOverpassQuery(origin.lat, origin.lon, radius, category));
     let lastErr;
     for (const endpoint of OVERPASS_ENDPOINTS) {
       try {
@@ -76,51 +112,60 @@
         });
         if (!res.ok) throw new Error(`Server responded ${res.status}`);
         const json = await res.json();
-        return json.elements.map((el) => U.normalizeElement(el, origin)).filter(Boolean);
+        const places = U.sortCafes(json.elements.map((el) => U.normalizeElement(el, origin, category)).filter(Boolean))
+          .slice(0, MAX_RESULTS);
+        state.cache.set(key, places);
+        return places;
       } catch (e) { lastErr = e; }
     }
-    throw new Error("Couldn't load cafes right now (" + (lastErr?.message || "network error") + "). Please retry.");
+    throw new Error("Couldn't load places right now (" + (lastErr?.message || "network error") + "). Please try again.");
   }
 
-  async function searchAround(origin, label) {
+  async function load({ recenter = true } = {}) {
+    if (!state.origin) return;
+    const origin = state.origin;
     const seq = ++state.requestSeq; // ignore stale responses
-    state.origin = origin;
-    setStatus(`Looking for cafes near ${label}…`);
+    setStatus(`Looking for ${cat().label.toLowerCase()} near ${state.originLabel}…`, false, cat().emoji);
     els.list.innerHTML = "";
     els.count.textContent = "";
+    state.cafes = [];
+    markerLayer.clearLayers();
+    markers.clear();
 
-    map.setView([origin.lat, origin.lon], zoomFor(+els.radius.value));
+    if (recenter) map.setView([origin.lat, origin.lon], zoomFor(+els.radius.value));
     if (originMarker) originMarker.remove();
-    originMarker = L.circleMarker([origin.lat, origin.lon], { radius: 8, color: "#2563eb", fillColor: "#3b82f6", fillOpacity: 0.9 })
+    originMarker = L.circleMarker([origin.lat, origin.lon], { radius: 9, color: "#fff", weight: 3, fillColor: "#2563eb", fillOpacity: 1 })
       .addTo(map).bindTooltip("Search centre");
 
     try {
-      const cafes = await fetchCafes(origin, +els.radius.value);
+      const places = await fetchPlaces(origin, +els.radius.value, state.category);
       if (seq !== state.requestSeq) return;
-      state.cafes = cafes;
-      localStorage.setItem("brewmap:last", JSON.stringify({ ...origin, label }));
+      state.cafes = places;
+      store.set("last", { lat: origin.lat, lon: origin.lon, label: state.originLabel });
       render();
-      if (!cafes.length) setStatus("No cafes found here. Try a larger radius.");
+      if (!places.length) setStatus(`No ${cat().label.toLowerCase()} found here. Try a larger radius or another place type.`, false, "🔍");
     } catch (e) {
       if (seq !== state.requestSeq) return;
-      state.cafes = [];
       render();
-      setStatus(e.message, true);
+      setStatus(e.message, true, "⚠️");
     }
   }
 
-  function zoomFor(r) { return r <= 500 ? 17 : r <= 1000 ? 16 : r <= 2000 ? 15 : 14; }
+  function zoomFor(r) { return r <= 500 ? 17 : r <= 1000 ? 16 : r <= 2000 ? 15 : r <= 3000 ? 14 : 13; }
 
   // ---------- render ----------
-  function visibleCafes() {
-    const filtered = U.filterCafes(state.cafes, { ...state.filters, saved: state.saved });
-    return U.sortCafes(filtered, state.sortBy);
+  function visiblePlaces() {
+    return U.sortCafes(U.filterCafes(state.cafes, { ...state.filters, saved: state.saved }), state.sortBy);
   }
+
+  const gmaps = (c) => `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
+  const gdir = (c) => `https://www.google.com/maps/dir/?api=1&origin=${state.origin.lat},${state.origin.lon}&destination=${c.lat},${c.lon}`;
+  const gstreet = (c) => `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c.lat},${c.lon}`;
 
   function cardHtml(c) {
     const open = U.isOpenNow(c.hours);
     const tags = [
-      open === true ? '<span class="tag open">Open now</span>' : open === false ? '<span class="tag closed">Closed</span>' : "",
+      open === true ? '<span class="tag open">● Open now</span>' : open === false ? '<span class="tag closed">● Closed</span>' : "",
       c.wifi ? '<span class="tag">📶 Wi-Fi</span>' : "",
       c.outdoor ? '<span class="tag">🌿 Outdoor</span>' : "",
       c.takeaway ? '<span class="tag">🥡 Takeaway</span>' : "",
@@ -128,7 +173,6 @@
       c.wheelchair ? '<span class="tag">♿ Accessible</span>' : "",
       ...c.cuisine.slice(0, 2).map((x) => `<span class="tag">${U.escapeHtml(x)}</span>`),
     ].join("");
-    const dir = `https://www.openstreetmap.org/directions?from=${state.origin.lat},${state.origin.lon}&to=${c.lat},${c.lon}`;
     const saved = state.saved.has(c.id);
     return `
       <li class="card ${c.id === state.activeId ? "active" : ""}" data-id="${U.escapeHtml(c.id)}" tabindex="0">
@@ -136,33 +180,44 @@
           <h3>${U.escapeHtml(c.name)}</h3>
           <span class="dist">${U.formatDistance(c.distance)}</span>
         </div>
-        ${c.address ? `<p class="addr">${U.escapeHtml(c.address)}</p>` : ""}
-        <div class="tags">${tags}</div>
-        ${c.hours ? `<p class="hours">🕒 ${U.escapeHtml(c.hours)}</p>` : ""}
+        ${c.address ? `<p class="line">📍 ${U.escapeHtml(c.address)}</p>` : ""}
+        ${c.hours ? `<p class="line">🕒 ${U.escapeHtml(c.hours)}</p>` : ""}
+        ${tags ? `<div class="tags">${tags}</div>` : ""}
         <div class="actions">
-          <a href="${dir}" target="_blank" rel="noopener">Directions</a>
-          ${c.website ? `<a href="${U.escapeHtml(c.website)}" target="_blank" rel="noopener">Website</a>` : ""}
-          ${c.phone ? `<a href="tel:${U.escapeHtml(c.phone.replace(/[^\d+]/g, ""))}">Call</a>` : ""}
-          <button class="fav" data-fav="${U.escapeHtml(c.id)}" aria-pressed="${saved}" aria-label="${saved ? "Remove from" : "Add to"} saved">${saved ? "❤️" : "🤍"}</button>
+          <a href="${gdir(c)}" target="_blank" rel="noopener">➜ Directions</a>
+          <a href="${gstreet(c)}" target="_blank" rel="noopener">🏙️ Street View</a>
+          ${c.website ? `<a href="${U.escapeHtml(c.website)}" target="_blank" rel="noopener">🌐 Website</a>` : ""}
+          ${c.phone ? `<a href="tel:${U.escapeHtml(c.phone.replace(/[^\d+]/g, ""))}">📞 Call</a>` : ""}
+          <button class="fav" data-fav="${U.escapeHtml(c.id)}" aria-pressed="${saved}" aria-label="${saved ? "Remove from" : "Add to"} saved" title="${saved ? "Remove from saved" : "Save"}">${saved ? "❤️" : "🤍"}</button>
         </div>
       </li>`;
   }
 
+  function pinIcon() {
+    return L.divIcon({ className: "", html: `<div class="pin">${cat().emoji}</div>`, iconSize: [36, 36], iconAnchor: [18, 18], popupAnchor: [0, -18] });
+  }
+
   function render() {
-    const cafes = visibleCafes();
-    els.list.innerHTML = cafes.map(cardHtml).join("");
-    els.count.textContent = state.cafes.length ? `${cafes.length} of ${state.cafes.length} cafes` : "";
-    if (state.cafes.length && !cafes.length) setStatus("No cafes match your filters.");
+    const places = visiblePlaces();
+    els.list.innerHTML = places.map(cardHtml).join("");
+    const noun = cat().label.toLowerCase();
+    els.count.textContent = state.cafes.length ? `${places.length} of ${state.cafes.length} ${noun}` : "";
+    if (state.cafes.length && !places.length) setStatus("Nothing matches these filters. Try turning some off.", false, "🔍");
     else if (state.cafes.length) setStatus("");
 
     markerLayer.clearLayers();
     markers.clear();
-    for (const c of cafes) {
-      const m = L.marker([c.lat, c.lon]).addTo(markerLayer)
-        .bindPopup(`<strong>${U.escapeHtml(c.name)}</strong><br>${U.formatDistance(c.distance)} away`);
+    const icon = pinIcon();
+    const batch = [];
+    for (const c of places) {
+      const m = L.marker([c.lat, c.lon], { icon, title: c.name })
+        .bindPopup(`<strong>${U.escapeHtml(c.name)}</strong><br>${U.formatDistance(c.distance)} away` +
+          `<div class="pop-links"><a href="${gdir(c)}" target="_blank" rel="noopener">Directions</a><a href="${gstreet(c)}" target="_blank" rel="noopener">Street View</a></div>`);
       m.on("click", () => setActive(c.id, { fromMap: true }));
       markers.set(c.id, m);
+      batch.push(m);
     }
+    markerLayer.addLayers(batch);
   }
 
   function setActive(id, { fromMap = false } = {}) {
@@ -171,50 +226,86 @@
     const cafe = state.cafes.find((c) => c.id === id);
     const marker = markers.get(id);
     if (!cafe || !marker) return;
-    if (!fromMap) { map.flyTo([cafe.lat, cafe.lon], Math.max(map.getZoom(), 17), { duration: 0.6 }); marker.openPopup(); }
-    else document.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (fromMap) {
+      document.querySelector(`.card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else {
+      markerLayer.zoomToShowLayer(marker, () => { map.panTo([cafe.lat, cafe.lon]); marker.openPopup(); });
+    }
+  }
+
+  function fitResults() {
+    const pts = [...markers.values()].map((m) => m.getLatLng());
+    if (state.origin) pts.push(L.latLng(state.origin.lat, state.origin.lon));
+    if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 17 });
+  }
+
+  function renderCategories() {
+    els.cats.innerHTML = Object.entries(U.CATEGORIES).map(([key, c]) =>
+      `<button type="button" class="cat" data-cat="${key}" aria-pressed="${key === state.category}">${c.emoji} ${c.label}</button>`).join("");
   }
 
   // ---------- events ----------
-  els.form.addEventListener("submit", async (e) => {
-    e.preventDefault();
+  async function searchPlace() {
     const q = els.place.value.trim();
     if (!q) return setStatus("Type a city or area to search.", true);
     try {
-      setStatus("Finding that place…");
+      setStatus("Finding that place…", false, "🧭");
       const origin = await geocode(q);
-      await searchAround(origin, q);
-    } catch (err) { setStatus(err.message, true); }
-  });
+      state.origin = origin;
+      state.originLabel = q;
+      await load();
+    } catch (err) { setStatus(err.message, true, "⚠️"); }
+  }
+
+  els.form.addEventListener("submit", (e) => { e.preventDefault(); searchPlace(); });
 
   els.locate.addEventListener("click", () => {
     if (!navigator.geolocation) return setStatus("Geolocation isn't supported by your browser.", true);
-    setStatus("Getting your location…");
+    setStatus("Getting your location…", false, "📍");
     navigator.geolocation.getCurrentPosition(
-      (pos) => searchAround({ lat: pos.coords.latitude, lon: pos.coords.longitude }, "you"),
+      (pos) => {
+        state.origin = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        state.originLabel = "you";
+        els.place.value = "";
+        load();
+      },
       (err) => setStatus(
         err.code === err.PERMISSION_DENIED ? "Location permission denied. Search for a place instead." : "Couldn't get your location.",
-        true
-      ),
+        true, "⚠️"),
       { enableHighAccuracy: false, timeout: 10000 }
     );
   });
 
-  els.radius.addEventListener("change", () => {
-    if (state.origin) searchAround(state.origin, els.place.value.trim() || "this area");
+  els.radius.addEventListener("change", () => load());
+
+  els.cats.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cat]");
+    if (!btn || btn.dataset.cat === state.category) return;
+    state.category = btn.dataset.cat;
+    store.set("category", state.category);
+    renderCategories();
+    load({ recenter: false });
   });
+
+  els.basemaps.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-base]");
+    if (btn) setBasemap(btn.dataset.base);
+  });
+  els.transit.addEventListener("change", () => {
+    if (els.transit.checked) transitLayer.addTo(map); else map.removeLayer(transitLayer);
+    store.set("transit", els.transit.checked);
+  });
+  els.fit.addEventListener("click", fitResults);
 
   let debounce;
   els.nameFilter.addEventListener("input", () => {
     clearTimeout(debounce);
     debounce = setTimeout(() => { state.filters.query = els.nameFilter.value; render(); }, 150);
   });
-
   els.chips.addEventListener("change", (e) => {
     const key = e.target.dataset.f;
     if (key) { state.filters[key] = e.target.checked; render(); }
   });
-
   els.sort.addEventListener("change", () => { state.sortBy = els.sort.value; render(); });
 
   els.list.addEventListener("click", (e) => {
@@ -222,7 +313,7 @@
     if (fav) {
       const id = fav.dataset.fav;
       state.saved.has(id) ? state.saved.delete(id) : state.saved.add(id);
-      persistSaved();
+      store.set("saved", [...state.saved]);
       render();
       return;
     }
@@ -236,22 +327,27 @@
 
   // theme
   const applyTheme = (t) => document.documentElement.setAttribute("data-theme", t);
-  applyTheme(localStorage.getItem("brewmap:theme") ||
-    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  applyTheme(store.get("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   els.theme.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     applyTheme(next);
-    localStorage.setItem("brewmap:theme", next);
+    store.set("theme", next);
   });
 
   // ---------- boot ----------
-  let last = null;
-  try { last = JSON.parse(localStorage.getItem("brewmap:last")); } catch { /* ignore */ }
-  if (last && typeof last.lat === "number") {
+  renderCategories();
+  setBasemap(store.get("basemap", "street"));
+  if (store.get("transit", false)) { els.transit.checked = true; transitLayer.addTo(map); }
+
+  const last = store.get("last", null);
+  if (last && typeof last.lat === "number" && typeof last.lon === "number") {
+    state.origin = { lat: last.lat, lon: last.lon };
+    state.originLabel = last.label || "your last search";
     els.place.value = last.label && last.label !== "you" ? last.label : "";
-    searchAround({ lat: last.lat, lon: last.lon }, last.label || "last search");
   } else {
+    state.origin = { lat: DEFAULT_CENTER.lat, lon: DEFAULT_CENTER.lon };
+    state.originLabel = DEFAULT_CENTER.label;
     els.place.value = DEFAULT_CENTER.label;
-    searchAround(DEFAULT_CENTER, DEFAULT_CENTER.label);
   }
+  load();
 })();

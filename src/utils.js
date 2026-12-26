@@ -31,14 +31,22 @@
     }[c]));
   }
 
-  /** Build an Overpass QL query for cafes within `radius` metres. */
-  function buildOverpassQuery(lat, lon, radius) {
-    return (
-      `[out:json][timeout:25];(` +
-      `node["amenity"="cafe"](around:${radius},${lat},${lon});` +
-      `way["amenity"="cafe"](around:${radius},${lat},${lon});` +
-      `);out center tags;`
-    );
+  /** Place types the app can search for (OpenStreetMap tag selectors). */
+  const CATEGORIES = {
+    cafe: { label: "Cafés", noun: "cafe", emoji: "☕", selectors: ['["amenity"="cafe"]'] },
+    restaurant: { label: "Restaurants", noun: "restaurant", emoji: "🍽️", selectors: ['["amenity"="restaurant"]'] },
+    fastfood: { label: "Fast food", noun: "fast food place", emoji: "🍔", selectors: ['["amenity"="fast_food"]'] },
+    bakery: { label: "Bakeries", noun: "bakery", emoji: "🥐", selectors: ['["shop"="bakery"]'] },
+    dessert: { label: "Desserts", noun: "dessert shop", emoji: "🍦", selectors: ['["amenity"="ice_cream"]', '["shop"="pastry"]'] },
+    study: { label: "Study spots", noun: "study spot", emoji: "📚", selectors: ['["amenity"="library"]', '["amenity"="coworking_space"]', '["office"="coworking"]'] },
+  };
+
+  /** Build an Overpass QL query for a category within `radius` metres. */
+  function buildOverpassQuery(lat, lon, radius, category = "cafe") {
+    const cat = CATEGORIES[category] || CATEGORIES.cafe;
+    const around = `(around:${radius},${lat},${lon})`;
+    const parts = cat.selectors.map((s) => `node${s}${around};way${s}${around};`).join("");
+    return `[out:json][timeout:25];(${parts});out center tags;`;
   }
 
   /** Only allow http(s) links coming from untrusted OSM data. */
@@ -54,7 +62,7 @@
   }
 
   /** Turn a raw Overpass element into a clean cafe object. */
-  function normalizeElement(el, origin) {
+  function normalizeElement(el, origin, category = "cafe") {
     const tags = el.tags || {};
     const lat = el.lat ?? el.center?.lat;
     const lon = el.lon ?? el.center?.lon;
@@ -71,7 +79,8 @@
 
     return {
       id: `${el.type}/${el.id}`,
-      name: tags.name || "Unnamed cafe",
+      name: tags.name || `Unnamed ${(CATEGORIES[category] || CATEGORIES.cafe).noun}`,
+      category,
       lat,
       lon,
       address: addr,
@@ -140,6 +149,7 @@
       if (f.outdoor && !c.outdoor) return false;
       if (f.takeaway && !c.takeaway) return false;
       if (f.vegan && !c.vegan) return false;
+      if (f.wheelchair && !c.wheelchair) return false;
       if (f.openNow && isOpenNow(c.hours, date) !== true) return false;
       if (f.savedOnly && !(f.saved || new Set()).has(c.id)) return false;
       if (q && !`${c.name} ${c.cuisine.join(" ")} ${c.address}`.toLowerCase().includes(q)) return false;
@@ -155,7 +165,7 @@
   }
 
   const api = {
-    haversine, formatDistance, escapeHtml, buildOverpassQuery, safeUrl,
+    CATEGORIES, haversine, formatDistance, escapeHtml, buildOverpassQuery, safeUrl,
     normalizeElement, isOpenNow, filterCafes, sortCafes,
   };
 

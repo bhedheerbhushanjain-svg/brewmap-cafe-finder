@@ -77,6 +77,22 @@ test("filterCafes and sortCafes", () => {
   assert.deepStrictEqual(U.sortCafes(cafes, "name").map((c) => c.name), ["Alpha", "Mid", "Zed"]);
 });
 
+test("buildOverpassQuery supports multiple categories", () => {
+  const q = U.buildOverpassQuery(1, 2, 500, "study");
+  assert.match(q, /amenity"="library"/);
+  assert.match(q, /amenity"="coworking_space"/);
+  assert.match(U.buildOverpassQuery(1, 2, 500, "bakery"), /shop"="bakery"/);
+  assert.match(U.buildOverpassQuery(1, 2, 500, "nonsense"), /amenity"="cafe"/); // falls back
+});
+
+test("wheelchair filter and category naming", () => {
+  const base = { cuisine: [], address: "", hours: "", wifi: false, outdoor: false, takeaway: false, vegan: false, distance: 0 };
+  const list = [{ ...base, id: "1", name: "A", wheelchair: true }, { ...base, id: "2", name: "B", wheelchair: false }];
+  assert.deepStrictEqual(U.filterCafes(list, { wheelchair: true }).map((c) => c.id), ["1"]);
+  const el = { type: "node", id: 9, lat: 0, lon: 0, tags: {} };
+  assert.strictEqual(U.normalizeElement(el, null, "bakery").name, "Unnamed bakery");
+});
+
 test("buildOverpassQuery contains cafe tag and radius", () => {
   const q = U.buildOverpassQuery(1.5, 2.5, 1000);
   assert.match(q, /amenity"="cafe"/);

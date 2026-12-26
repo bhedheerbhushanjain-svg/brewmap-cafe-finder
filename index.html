@@ -3,57 +3,81 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BrewMap – Find Cafes Near You</title>
-  <meta name="description" content="Find nearby cafes with Wi-Fi, outdoor seating, vegan options and more, powered by OpenStreetMap." />
+  <title>BrewMap – Find Cafes, Food & Study Spots Near You</title>
+  <meta name="description" content="Find nearby cafes, restaurants, bakeries and study spots on street, satellite or terrain maps. Powered by OpenStreetMap." />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" crossorigin="" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" crossorigin="" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <h1>☕ BrewMap</h1>
+    <h1 class="brand">☕ BrewMap</h1>
     <form id="searchForm" class="search" role="search">
-      <input id="placeInput" type="text" placeholder="Search a city or area (e.g. Connaught Place, Delhi)" aria-label="Search place" />
+      <input id="placeInput" type="text" placeholder="Search a city or area, e.g. Connaught Place, Delhi" aria-label="Search place" autocomplete="off" />
       <button type="submit" class="btn primary">Search</button>
-      <button type="button" id="locateBtn" class="btn" title="Use my location">📍 Near me</button>
-      <select id="radius" aria-label="Search radius">
-        <option value="500">500 m</option>
-        <option value="1000" selected>1 km</option>
-        <option value="2000">2 km</option>
-        <option value="5000">5 km</option>
-      </select>
+      <button type="button" id="locateBtn" class="btn" title="Use my current location">📍 Near me</button>
+      <label class="radius-label">Within
+        <select id="radius" aria-label="Search radius">
+          <option value="500">500 m</option>
+          <option value="1000" selected>1 km</option>
+          <option value="2000">2 km</option>
+          <option value="3000">3 km</option>
+          <option value="5000">5 km</option>
+        </select>
+      </label>
     </form>
-    <button id="themeBtn" class="btn icon" aria-label="Toggle dark mode">🌓</button>
+    <button id="themeBtn" class="btn icon" aria-label="Toggle dark mode" title="Toggle dark mode">🌓</button>
   </header>
+
+  <nav id="categories" class="cats" aria-label="Place type"></nav>
 
   <main class="layout">
     <aside class="sidebar">
-      <div class="controls">
-        <input id="nameFilter" type="search" placeholder="Filter by name, cuisine…" aria-label="Filter results" />
+      <section class="controls" aria-label="Filters">
+        <input id="nameFilter" type="search" placeholder="Filter results by name or cuisine…" aria-label="Filter results" />
         <div class="chips" id="chips">
-          <label class="chip"><input type="checkbox" data-f="openNow" /> Open now</label>
+          <label class="chip"><input type="checkbox" data-f="openNow" /> 🟢 Open now</label>
           <label class="chip"><input type="checkbox" data-f="wifi" /> 📶 Wi-Fi</label>
-          <label class="chip"><input type="checkbox" data-f="outdoor" /> 🌿 Outdoor</label>
+          <label class="chip"><input type="checkbox" data-f="outdoor" /> 🌿 Outdoor seating</label>
           <label class="chip"><input type="checkbox" data-f="takeaway" /> 🥡 Takeaway</label>
           <label class="chip"><input type="checkbox" data-f="vegan" /> 🌱 Vegan</label>
-          <label class="chip"><input type="checkbox" data-f="savedOnly" /> ❤️ Saved</label>
+          <label class="chip"><input type="checkbox" data-f="wheelchair" /> ♿ Accessible</label>
+          <label class="chip"><input type="checkbox" data-f="savedOnly" /> ❤️ Saved only</label>
         </div>
         <div class="row">
-          <span id="count" class="muted" aria-live="polite"></span>
-          <label class="muted">Sort
+          <strong id="count" aria-live="polite"></strong>
+          <label class="muted">Sort by
             <select id="sortBy">
-              <option value="distance">Nearest</option>
+              <option value="distance">Nearest first</option>
               <option value="name">Name A–Z</option>
             </select>
           </label>
         </div>
-      </div>
+      </section>
       <div id="status" class="status" role="status"></div>
       <ul id="list" class="list"></ul>
     </aside>
-    <div id="map" aria-label="Map of cafes"></div>
+
+    <div class="map-wrap">
+      <div id="map" aria-label="Map of results"></div>
+      <div id="mapPanel" class="map-panel">
+        <div class="panel-title">Map view</div>
+        <div class="basemaps" id="basemaps">
+          <button data-base="street" class="active">🗺️ Street</button>
+          <button data-base="satellite">🛰️ Satellite</button>
+          <button data-base="terrain">⛰️ Terrain</button>
+          <button data-base="light">☀️ Light</button>
+          <button data-base="dark">🌙 Dark</button>
+        </div>
+        <label class="overlay-toggle"><input type="checkbox" id="transitToggle" /> 🚇 Show public transport</label>
+        <button id="fitBtn" class="btn small" type="button">⤢ Fit all results</button>
+      </div>
+    </div>
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" crossorigin=""></script>
   <script src="src/utils.js"></script>
   <script src="src/app.js"></script>
 </body>
