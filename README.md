@@ -2,7 +2,7 @@
 
 A responsive web app that finds cafes near you (or any city) on an interactive map, with filters for Wi-Fi, outdoor seating, takeaway, vegan options and "open now". No API keys, no backend, no build step.
 
-**Live demo:** _add your GitHub Pages / Netlify link here_
+**Live demo:** https://bhedheerbhushanjain-svg.github.io/brewmap-cafe-finder/
 **Screenshot:** _add a screenshot at `docs/screenshot.png`_
 
 ## Features
@@ -11,7 +11,7 @@ A responsive web app that finds cafes near you (or any city) on an interactive m
 - 🗺️ 3 real-world map views: street, **satellite imagery** and terrain/topographic, plus a **public-transport overlay**
 - 📌 Clustered markers, "fit all results", scale bar; clicking a card focuses its marker and vice versa
 - 🏙️ One-click Google **Street View**, directions and Maps links for every place
-- 🔎 Live filters: Wi-Fi, outdoor, takeaway, vegan, wheelchair accessible, open now, saved, text search; sort by distance or name
+- 🔎 Live filters with match counts: Wi-Fi, outdoor, takeaway, vegan, wheelchair accessible, open now, saved, text search; combine filters in **Match All** or **Match Any** (ranked) mode; sort by distance or name
 - 🕒 Custom `opening_hours` parser to compute "Open now / Closed" (handles day ranges, `off`, `24/7`, overnight hours)
 - ❤️ Favourites saved in `localStorage`; last search and theme are remembered
 - 🌙 Dark mode (respects system preference), mobile-friendly layout, keyboard accessible

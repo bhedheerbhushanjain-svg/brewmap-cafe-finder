@@ -65,15 +65,34 @@ input[type="text"], input[type="search"], select {
   background: var(--chip); font-size: .88rem; cursor: pointer; user-select: none; border: 1px solid transparent;
 }
 .chip:hover { border-color: var(--accent); }
-.chip:has(input:checked) { background: var(--accent); color: #fff; }
-[data-theme="dark"] .chip:has(input:checked) { color: #1a120c; }
+.chip:has(input:checked), .chip.active { background: var(--accent); color: #fff; }
+[data-theme="dark"] .chip:has(input:checked), [data-theme="dark"] .chip.active { color: #1a120c; }
 .chip input { accent-color: var(--accent); margin: 0; }
+.chip .n { font-size: .78rem; opacity: .8; }
+.chip.empty { opacity: .5; }
+.filter-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mode-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; }
+.mode-toggle button {
+  padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.mode-toggle button:hover { border-color: var(--accent); }
+.mode-toggle button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+[data-theme="dark"] .mode-toggle button.active { color: #1a120c; }
+.clear-btn {
+  padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: transparent; color: var(--accent); font: inherit; font-size: .84rem; font-weight: 600; cursor: pointer;
+}
+.clear-btn:hover { border-color: var(--accent); background: var(--chip); }
+.hint { margin: 0; font-size: .78rem; color: var(--muted); }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .muted { color: var(--muted); font-size: .9rem; }
 .status { padding: 24px 16px; color: var(--muted); text-align: center; }
 .status:empty { display: none; }
 .status.error { color: #c0392b; font-weight: 600; }
 .status .big { font-size: 2rem; display: block; margin-bottom: 6px; }
+.status-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+.status-actions .btn { padding: 7px 12px; font-size: .88rem; }
 
 /* ---------- cards ---------- */
 .list { list-style: none; margin: 0; padding: 10px; overflow-y: auto; flex: 1; display: grid; gap: 10px; align-content: start; }
@@ -91,6 +110,8 @@ input[type="text"], input[type="search"], select {
 .tag { font-size: .78rem; padding: 2px 9px; border-radius: 999px; background: var(--chip); }
 .tag.open { background: #cdeed5; color: #14532d; font-weight: 600; }
 .tag.closed { background: #f8d5d1; color: #7f1d1d; font-weight: 600; }
+.tag.match { background: var(--accent); color: #fff; font-weight: 600; }
+[data-theme="dark"] .tag.match { color: #1a120c; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
 .actions a {
   font-size: .85rem; font-weight: 600; text-decoration: none; padding: 5px 10px; border-radius: 8px;

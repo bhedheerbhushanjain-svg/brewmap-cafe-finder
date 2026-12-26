@@ -37,14 +37,23 @@
       <section class="controls" aria-label="Filters">
         <input id="nameFilter" type="search" placeholder="Filter results by name or cuisine…" aria-label="Filter results" />
         <div class="chips" id="chips">
-          <label class="chip"><input type="checkbox" data-f="openNow" /> 🟢 Open now</label>
-          <label class="chip"><input type="checkbox" data-f="wifi" /> 📶 Wi-Fi</label>
-          <label class="chip"><input type="checkbox" data-f="outdoor" /> 🌿 Outdoor seating</label>
-          <label class="chip"><input type="checkbox" data-f="takeaway" /> 🥡 Takeaway</label>
-          <label class="chip"><input type="checkbox" data-f="vegan" /> 🌱 Vegan</label>
-          <label class="chip"><input type="checkbox" data-f="wheelchair" /> ♿ Accessible</label>
-          <label class="chip"><input type="checkbox" data-f="savedOnly" /> ❤️ Saved only</label>
+          <label class="chip"><input type="checkbox" data-f="openNow" /> 🟢 Open now <span class="n"></span></label>
+          <label class="chip"><input type="checkbox" data-f="wifi" /> 📶 Wi-Fi <span class="n"></span></label>
+          <label class="chip"><input type="checkbox" data-f="outdoor" /> 🌿 Outdoor seating <span class="n"></span></label>
+          <label class="chip"><input type="checkbox" data-f="takeaway" /> 🥡 Takeaway <span class="n"></span></label>
+          <label class="chip"><input type="checkbox" data-f="vegan" /> 🌱 Vegan <span class="n"></span></label>
+          <label class="chip"><input type="checkbox" data-f="wheelchair" /> ♿ Accessible <span class="n"></span></label>
+          <label class="chip"><input type="checkbox" data-f="savedOnly" /> ❤️ Saved only <span class="n"></span></label>
         </div>
+        <div class="filter-bar">
+          <div class="mode-toggle" id="matchMode" role="group" aria-label="Multi-filter mode" title="Choose whether places must match all selected filters or any of them">
+            <span class="muted">Match:</span>
+            <button type="button" data-mode="all" class="active" aria-pressed="true">All</button>
+            <button type="button" data-mode="any" aria-pressed="false">Any</button>
+          </div>
+          <button type="button" id="clearFilters" class="clear-btn" hidden>✕ Clear filters</button>
+        </div>
+        <p class="hint">Numbers show OpenStreetMap tag matches. Combine multiple filters with <strong>All</strong> (strict) or <strong>Any</strong> (ranked by best match).</p>
         <div class="row">
           <strong id="count" aria-live="polite"></strong>
           <label class="muted">Sort by

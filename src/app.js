@@ -8,7 +8,8 @@
     "https://overpass.private.coffee/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
   ];
-  const DEFAULT_CENTER = { lat: 28.6139, lon: 77.209, label: "New Delhi" };
+  const DEFAULT_CENTER = { lat: 28.6315, lon: 77.2167, label: "Connaught Place, New Delhi" };
+  const OLD_DEFAULT = { lat: 28.6139, lon: 77.209 };
   const MAX_RESULTS = 400;
   const RADIUS_STEPS = [500, 1000, 2000, 3000, 5000];
 
@@ -31,7 +32,7 @@
     originLabel: "",
     category: CategoryOrDefault(store.get("category", "cafe")),
     cafes: [],
-    filters: { query: "", openNow: false, wifi: false, outdoor: false, takeaway: false, vegan: false, wheelchair: false, savedOnly: false },
+    filters: { query: "", openNow: false, wifi: false, outdoor: false, takeaway: false, vegan: false, wheelchair: false, savedOnly: false, matchMode: "all" },
     sortBy: "distance",
     saved: new Set(store.get("saved", [])),
     activeId: null,
@@ -47,7 +48,8 @@
   const els = {
     form: $("searchForm"), place: $("placeInput"), locate: $("locateBtn"), radius: $("radius"),
     list: $("list"), status: $("status"), count: $("count"), sort: $("sortBy"),
-    nameFilter: $("nameFilter"), chips: $("chips"), theme: $("themeBtn"), cats: $("categories"),
+    nameFilter: $("nameFilter"), chips: $("chips"), matchMode: $("matchMode"), clearFilters: $("clearFilters"),
+    theme: $("themeBtn"), cats: $("categories"),
     basemaps: $("basemaps"), transit: $("transitToggle"), fit: $("fitBtn"), panel: $("mapPanel"),
   };
 
@@ -80,10 +82,23 @@
   }
 
   // ---------- helpers ----------
-  function setStatus(msg, isError = false, icon = "") {
+  function setStatus(msg, isError = false, icon = "", actions = []) {
     els.status.innerHTML = "";
     if (icon) { const s = document.createElement("span"); s.className = "big"; s.textContent = icon; els.status.appendChild(s); }
     els.status.appendChild(document.createTextNode(msg));
+    if (actions.length) {
+      const wrap = document.createElement("div");
+      wrap.className = "status-actions";
+      for (const a of actions) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn" + (a.primary ? " primary" : "");
+        b.textContent = a.label;
+        b.addEventListener("click", a.onClick);
+        wrap.appendChild(b);
+      }
+      els.status.appendChild(wrap);
+    }
     els.status.classList.toggle("error", isError);
   }
 
@@ -138,6 +153,7 @@
     els.list.innerHTML = "";
     els.count.textContent = "";
     state.cafes = [];
+    updateChipCounts();
     markerLayer.clearLayers();
     markers.clear();
 
@@ -176,19 +192,55 @@
   function zoomFor(r) { return r <= 500 ? 17 : r <= 1000 ? 16 : r <= 2000 ? 15 : r <= 3000 ? 14 : 13; }
 
   // ---------- render ----------
+  function activeFeatureCount() {
+    return U.FEATURE_KEYS.filter((k) => state.filters[k]).length;
+  }
+
+  function hasAnyFilter() {
+    return Boolean(state.filters.query.trim() || state.filters.savedOnly || activeFeatureCount() > 0);
+  }
+
   function visiblePlaces() {
-    return U.sortCafes(U.filterCafes(state.cafes, { ...state.filters, saved: state.saved }), state.sortBy);
+    const f = { ...state.filters, saved: state.saved };
+    const filtered = U.filterCafes(state.cafes, f);
+    let matchScores = null;
+    if (state.filters.matchMode === "any" && activeFeatureCount() > 1) {
+      matchScores = new Map();
+      for (const c of filtered) matchScores.set(c.id, U.countFeatureMatches(c, f).matched);
+    }
+    return { places: U.sortCafes(filtered, state.sortBy, matchScores), matchScores };
+  }
+
+  function resetFilters() {
+    state.filters = { query: "", openNow: false, wifi: false, outdoor: false, takeaway: false, vegan: false, wheelchair: false, savedOnly: false, matchMode: state.filters.matchMode };
+    els.nameFilter.value = "";
+    els.chips.querySelectorAll("input").forEach((i) => {
+      i.checked = false;
+      i.closest("label").classList.remove("active");
+    });
+    render();
+  }
+
+  function setMatchMode(mode) {
+    state.filters.matchMode = mode === "any" ? "any" : "all";
+    els.matchMode.querySelectorAll("button").forEach((b) => {
+      const on = b.dataset.mode === state.filters.matchMode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    render();
   }
 
   const gmaps = (c) => `https://www.google.com/maps/search/?api=1&query=${c.lat},${c.lon}`;
   const gdir = (c) => `https://www.google.com/maps/dir/?api=1&origin=${state.origin.lat},${state.origin.lon}&destination=${c.lat},${c.lon}`;
   const gstreet = (c) => `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${c.lat},${c.lon}`;
 
-  function cardHtml(c) {
+  function cardHtml(c, matchInfo = null) {
     const open = U.isOpenNow(c.hours);
     const tags = [
+      matchInfo && matchInfo.total > 1 ? `<span class="tag match">✓ ${matchInfo.matched}/${matchInfo.total} filters</span>` : "",
       open === true ? '<span class="tag open">● Open now</span>' : open === false ? '<span class="tag closed">● Closed</span>' : "",
-      c.wifi ? '<span class="tag">📶 Wi-Fi</span>' : "",
+      c.wifi ? `<span class="tag">📶 ${c.wifiFree ? "Free Wi-Fi" : "Wi-Fi"}</span>` : "",
       c.outdoor ? '<span class="tag">🌿 Outdoor</span>' : "",
       c.takeaway ? '<span class="tag">🥡 Takeaway</span>' : "",
       c.vegan ? '<span class="tag">🌱 Vegan</span>' : "",
@@ -220,11 +272,33 @@
   }
 
   function render() {
-    const places = visiblePlaces();
-    els.list.innerHTML = places.map(cardHtml).join("");
+    const { places, matchScores } = visiblePlaces();
+    const featTotal = activeFeatureCount();
+    els.list.innerHTML = places.map((c) => cardHtml(c, matchScores ? { matched: matchScores.get(c.id), total: featTotal } : null)).join("");
+    updateChipCounts();
+    els.clearFilters.hidden = !hasAnyFilter();
     const noun = cat().label.toLowerCase();
     els.count.textContent = state.cafes.length ? `${places.length} of ${state.cafes.length} ${noun}${state.notice ? " · " + state.notice : ""}` : "";
-    if (state.cafes.length && !places.length) setStatus("Nothing matches these filters. Try turning some off.", false, "🔍");
+    if (state.cafes.length && !places.length) {
+      const on = [...els.chips.querySelectorAll("input:checked")].map((i) => i.closest("label").textContent.replace(/\(\d+\)/, "").trim());
+      const actions = [];
+      if (state.filters.matchMode === "all" && featTotal > 1) {
+        const partial = U.filterCafes(state.cafes, { ...state.filters, matchMode: "any", saved: state.saved }).length;
+        if (partial > 0) actions.push({ label: `Show partial matches (${partial})`, primary: true, onClick: () => setMatchMode("any") });
+      }
+      const nextRadius = RADIUS_STEPS.find((s) => s > +els.radius.value);
+      if (nextRadius) {
+        actions.push({
+          label: `Search wider (${nextRadius / 1000} km)`,
+          primary: actions.length === 0,
+          onClick: () => { els.radius.value = String(nextRadius); load(); },
+        });
+      }
+      if (hasAnyFilter()) actions.push({ label: "Clear filters", onClick: resetFilters });
+      setStatus(on.length
+        ? `No ${noun} in this area match all of: ${on.join(" + ")}. OpenStreetMap tags are volunteer-maintained, so many places don't list every detail.`
+        : "Nothing matches your search text.", false, "🔍", actions);
+    }
     else if (state.cafes.length) setStatus("");
 
     markerLayer.clearLayers();
@@ -240,6 +314,26 @@
       batch.push(m);
     }
     markerLayer.addLayers(batch);
+  }
+
+  function updateChipCounts() {
+    const matchAny = state.filters.matchMode === "any";
+    els.chips.querySelectorAll("input").forEach((input) => {
+      const key = input.dataset.f;
+      const label = input.closest("label");
+      label.classList.toggle("active", input.checked);
+      let n = label.querySelector(".n");
+      if (!n) { n = document.createElement("span"); n.className = "n"; label.appendChild(n); }
+      if (!state.cafes.length) { n.textContent = ""; label.classList.remove("empty"); return; }
+      // In "all" mode, show how many places remain if this filter is also on.
+      // In "any" mode, show how many places in the current scope have this individual feature.
+      const probe = matchAny && key !== "savedOnly"
+        ? { query: state.filters.query, savedOnly: state.filters.savedOnly, saved: state.saved, [key]: true, matchMode: "all" }
+        : { ...state.filters, [key]: true, saved: state.saved };
+      const count = U.filterCafes(state.cafes, probe).length;
+      n.textContent = `(${count})`;
+      label.classList.toggle("empty", count === 0 && !input.checked);
+    });
   }
 
   function setActive(id, { fromMap = false } = {}) {
@@ -326,8 +420,17 @@
   });
   els.chips.addEventListener("change", (e) => {
     const key = e.target.dataset.f;
-    if (key) { state.filters[key] = e.target.checked; render(); }
+    if (key) {
+      state.filters[key] = e.target.checked;
+      e.target.closest("label")?.classList.toggle("active", e.target.checked);
+      render();
+    }
   });
+  els.matchMode.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-mode]");
+    if (btn && btn.dataset.mode !== state.filters.matchMode) setMatchMode(btn.dataset.mode);
+  });
+  els.clearFilters.addEventListener("click", resetFilters);
   els.sort.addEventListener("change", () => { state.sortBy = els.sort.value; render(); });
 
   els.list.addEventListener("click", (e) => {
@@ -357,12 +460,24 @@
   });
 
   // ---------- boot ----------
+  // Sync state with browser-restored form inputs (prevents checked-but-inactive filters after F5 refresh).
+  els.chips.querySelectorAll("input").forEach((i) => {
+    const key = i.dataset.f;
+    if (key) {
+      state.filters[key] = i.checked;
+      i.closest("label")?.classList.toggle("active", i.checked);
+    }
+  });
+  state.filters.query = els.nameFilter.value || "";
+  state.sortBy = els.sort.value || "distance";
+
   renderCategories();
   setBasemap(store.get("basemap", "street"));
   if (store.get("transit", false)) { els.transit.checked = true; transitLayer.addTo(map); }
 
   const last = store.get("last", null);
-  if (last && typeof last.lat === "number" && typeof last.lon === "number") {
+  const isOldDefault = last && Math.abs(last.lat - OLD_DEFAULT.lat) < 0.0005 && Math.abs(last.lon - OLD_DEFAULT.lon) < 0.0005;
+  if (last && typeof last.lat === "number" && typeof last.lon === "number" && !isOldDefault) {
     state.origin = { lat: last.lat, lon: last.lon };
     state.originLabel = last.label || "your last search";
     els.place.value = last.label && last.label !== "you" ? last.label : "";

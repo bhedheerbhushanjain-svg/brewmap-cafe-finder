@@ -74,8 +74,25 @@
       tags["addr:city"],
     ].filter(Boolean).join(", ");
 
-    const yes = (k) => ["yes", "true", "1"].includes(String(tags[k] || "").toLowerCase());
-    const wifiTag = tags.internet_access;
+    const normVal = (k) => String(tags[k] || "").trim().toLowerCase();
+    const tokens = (k) => normVal(k).split(";").map((s) => s.trim()).filter(Boolean);
+    const isTruthyTag = (k) => {
+      const v = normVal(k);
+      return Boolean(v) && !["no", "false", "0", "none"].includes(v);
+    };
+    const ia = tokens("internet_access");
+    const wf = tokens("wifi");
+    const iaFee = normVal("internet_access:fee");
+    const wifiDenied = ia.includes("no") || wf.includes("no");
+    const wifi = !wifiDenied && (
+      ia.some((v) => ["wlan", "yes", "wifi", "free", "customers", "wireless"].includes(v)) ||
+      wf.some((v) => ["yes", "true", "1", "free", "wlan", "wifi", "customers"].includes(v)) ||
+      ["no", "customers", "yes"].includes(iaFee)
+    );
+    const wifiFree = wifi && (iaFee === "no" || wf.includes("free") || ia.includes("free"));
+    const cuisines = tags.cuisine ? tags.cuisine.split(";").map((s) => s.replace(/_/g, " ").trim()).filter(Boolean) : [];
+    const veganTag = normVal("diet:vegan");
+    const wheelchairTag = normVal("wheelchair");
 
     return {
       id: `${el.type}/${el.id}`,
@@ -87,12 +104,13 @@
       phone: tags.phone || tags["contact:phone"] || "",
       website: safeUrl(tags.website || tags["contact:website"]),
       hours: tags.opening_hours || "",
-      cuisine: tags.cuisine ? tags.cuisine.split(";").map((s) => s.replace(/_/g, " ").trim()) : [],
-      wifi: wifiTag === "wlan" || wifiTag === "yes" || yes("wifi"),
-      outdoor: yes("outdoor_seating"),
-      takeaway: yes("takeaway") || tags.takeaway === "only",
-      vegan: yes("diet:vegan") || tags["diet:vegan"] === "only",
-      wheelchair: tags.wheelchair === "yes",
+      cuisine: cuisines,
+      wifi,
+      wifiFree,
+      outdoor: isTruthyTag("outdoor_seating"),
+      takeaway: isTruthyTag("takeaway"),
+      vegan: ["yes", "true", "1", "only", "limited"].includes(veganTag) || cuisines.some((c) => c.toLowerCase().includes("vegan")),
+      wheelchair: ["yes", "limited", "designated"].includes(wheelchairTag),
       distance: origin ? haversine(origin.lat, origin.lon, lat, lon) : null,
     };
   }
@@ -116,6 +134,18 @@
   function isOpenNow(hours, date = new Date()) {
     if (!hours) return null;
     if (hours.trim() === "24/7") return true;
+
+    // Normalize common real-world variants (en-dash, spaces around '-', trailing '+', comma before day rules, PH/SH).
+    hours = hours
+      .replace(/[–—]/g, "-")
+      .replace(/\s*-\s*/g, "-")
+      .replace(/(\d:\d{2})\+/g, "$1")
+      .replace(/(\d|off|closed)\s*,\s*(?=(?:Mo|Tu|We|Th|Fr|Sa|Su)\b)/gi, "$1; ")
+      .split(";")
+      .map((r) => r.trim().replace(/\bclosed\b/gi, "off").replace(/,\s*(PH|SH)\b/g, ""))
+      .filter((r) => r && !/^(PH|SH)\b/.test(r))
+      .join(";");
+    if (!hours) return null;
 
     const ruleRe =
       /^\s*((?:Mo|Tu|We|Th|Fr|Sa|Su)(?:[-,](?:Mo|Tu|We|Th|Fr|Sa|Su))*)?\s*((?:\d{1,2}:\d{2}-\d{1,2}:\d{2})(?:\s*,\s*\d{1,2}:\d{2}-\d{1,2}:\d{2})*|off)?\s*$/;
@@ -141,32 +171,60 @@
     return result;
   }
 
-  /** Apply boolean feature filters, text query, and "open now". */
+  const FEATURE_KEYS = ["openNow", "wifi", "outdoor", "takeaway", "vegan", "wheelchair"];
+
+  function matchesFeature(c, key, date) {
+    if (key === "openNow") return isOpenNow(c.hours, date) === true;
+    return Boolean(c[key]);
+  }
+
+  /** Count how many of the active feature filters a place satisfies. */
+  function countFeatureMatches(c, f = {}, date = new Date()) {
+    const active = FEATURE_KEYS.filter((k) => f[k]);
+    let matched = 0;
+    for (const k of active) if (matchesFeature(c, k, date)) matched++;
+    return { matched, total: active.length };
+  }
+
+  /**
+   * Apply text query, saved-only, and feature filters.
+   * `f.matchMode`: "all" (default, AND) requires every active feature filter;
+   * "any" (OR) keeps places matching at least one active feature filter.
+   */
   function filterCafes(cafes, f = {}, date = new Date()) {
     const q = (f.query || "").trim().toLowerCase();
+    const activeFeatures = FEATURE_KEYS.filter((k) => f[k]);
+    const matchAny = f.matchMode === "any";
     return cafes.filter((c) => {
-      if (f.wifi && !c.wifi) return false;
-      if (f.outdoor && !c.outdoor) return false;
-      if (f.takeaway && !c.takeaway) return false;
-      if (f.vegan && !c.vegan) return false;
-      if (f.wheelchair && !c.wheelchair) return false;
-      if (f.openNow && isOpenNow(c.hours, date) !== true) return false;
       if (f.savedOnly && !(f.saved || new Set()).has(c.id)) return false;
       if (q && !`${c.name} ${c.cuisine.join(" ")} ${c.address}`.toLowerCase().includes(q)) return false;
+      if (activeFeatures.length) {
+        if (matchAny) {
+          if (!activeFeatures.some((k) => matchesFeature(c, k, date))) return false;
+        } else {
+          if (!activeFeatures.every((k) => matchesFeature(c, k, date))) return false;
+        }
+      }
       return true;
     });
   }
 
-  function sortCafes(cafes, by = "distance") {
+  function sortCafes(cafes, by = "distance", matchScores = null) {
     const arr = [...cafes];
-    if (by === "name") arr.sort((a, b) => a.name.localeCompare(b.name));
-    else arr.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+    arr.sort((a, b) => {
+      if (matchScores) {
+        const diff = (matchScores.get(b.id) || 0) - (matchScores.get(a.id) || 0);
+        if (diff !== 0) return diff;
+      }
+      if (by === "name") return a.name.localeCompare(b.name);
+      return (a.distance ?? Infinity) - (b.distance ?? Infinity);
+    });
     return arr;
   }
 
   const api = {
-    CATEGORIES, haversine, formatDistance, escapeHtml, buildOverpassQuery, safeUrl,
-    normalizeElement, isOpenNow, filterCafes, sortCafes,
+    CATEGORIES, FEATURE_KEYS, haversine, formatDistance, escapeHtml, buildOverpassQuery, safeUrl,
+    normalizeElement, isOpenNow, countFeatureMatches, filterCafes, sortCafes,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

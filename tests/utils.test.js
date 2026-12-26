@@ -77,6 +77,59 @@ test("filterCafes and sortCafes", () => {
   assert.deepStrictEqual(U.sortCafes(cafes, "name").map((c) => c.name), ["Alpha", "Mid", "Zed"]);
 });
 
+test("openNow filter matches confirmed-open places", () => {
+  const base = { cuisine: [], address: "", wifi: false, outdoor: false, takeaway: false, vegan: false, wheelchair: false, distance: 0 };
+  const list = [
+    { ...base, id: "open", name: "A", hours: "Mo-Su 08:00-20:00" },
+    { ...base, id: "closed", name: "B", hours: "Mo-Su 08:00-09:00" },
+    { ...base, id: "unknown", name: "C", hours: "" },
+  ];
+  assert.deepStrictEqual(U.filterCafes(list, { openNow: true }, at(1, 12)).map((c) => c.id), ["open"]);
+});
+
+test("normalizeElement detects real-world OSM wifi, outdoor, vegan & wheelchair variants", () => {
+  const mk = (tags) => U.normalizeElement({ type: "node", id: 1, lat: 0, lon: 0, tags }, null);
+  assert.strictEqual(mk({ "internet_access:fee": "no" }).wifi, true);
+  assert.strictEqual(mk({ "internet_access:fee": "no" }).wifiFree, true);
+  assert.strictEqual(mk({ internet_access: "WLAN;terminal" }).wifi, true);
+  assert.strictEqual(mk({ wifi: "free" }).wifiFree, true);
+  assert.strictEqual(mk({ internet_access: "no", "internet_access:fee": "no" }).wifi, false);
+  assert.strictEqual(mk({ outdoor_seating: "terrace" }).outdoor, true);
+  assert.strictEqual(mk({ outdoor_seating: "no" }).outdoor, false);
+  assert.strictEqual(mk({ "diet:vegan": "limited" }).vegan, true);
+  assert.strictEqual(mk({ cuisine: "coffee;vegan_bakery" }).vegan, true);
+  assert.strictEqual(mk({ wheelchair: "limited" }).wheelchair, true);
+  assert.strictEqual(mk({ wheelchair: "no" }).wheelchair, false);
+});
+
+test("multi-filter matchMode: 'all' (AND) vs 'any' (OR) + match-score sorting", () => {
+  const mk = (id, name, extra = {}) => ({ id, name, cuisine: [], address: "", hours: "", wifi: false, outdoor: false, takeaway: false, vegan: false, wheelchair: false, distance: 100, ...extra });
+  const list = [
+    mk("both", "Both", { wifi: true, outdoor: true, distance: 500 }),
+    mk("wifiOnly", "WifiOnly", { wifi: true, distance: 50 }),
+    mk("outOnly", "OutOnly", { outdoor: true, distance: 100 }),
+    mk("neither", "Neither", { distance: 10 }),
+  ];
+  // Strict ALL
+  assert.deepStrictEqual(U.filterCafes(list, { wifi: true, outdoor: true, matchMode: "all" }).map((c) => c.id), ["both"]);
+  // Flexible ANY
+  const any = U.filterCafes(list, { wifi: true, outdoor: true, matchMode: "any" });
+  assert.deepStrictEqual(any.map((c) => c.id), ["both", "wifiOnly", "outOnly"]);
+  // Score sorting puts 2/2 ahead of closer 1/2
+  const scores = new Map(any.map((c) => [c.id, U.countFeatureMatches(c, { wifi: true, outdoor: true }).matched]));
+  assert.deepStrictEqual(U.sortCafes(any, "distance", scores).map((c) => c.id), ["both", "wifiOnly", "outOnly"]);
+  // Text query still narrows in ANY mode
+  assert.deepStrictEqual(U.filterCafes(list, { wifi: true, outdoor: true, matchMode: "any", query: "out" }).map((c) => c.id), ["outOnly"]);
+});
+
+test("isOpenNow handles PH rules, 'closed', en-dash, spaces and comma-separated day rules", () => {
+  assert.strictEqual(U.isOpenNow("Mo-Su 09:00-22:00; PH off", at(1, 12)), true);
+  assert.strictEqual(U.isOpenNow("Mo-Sa,PH 09:00-22:00", at(1, 12)), true);
+  assert.strictEqual(U.isOpenNow("Mo-Fr 09:00-17:00; Mo closed", at(1, 12)), false);
+  assert.strictEqual(U.isOpenNow("Mo-Fr 09:00 – 18:00+, Sa-Su 10:00-16:00", at(1, 12)), true);
+  assert.strictEqual(U.isOpenNow("Mo-Fr 09:00-18:00, Sa-Su 10:00-16:00", at(7, 11)), true);
+});
+
 test("buildOverpassQuery supports multiple categories", () => {
   const q = U.buildOverpassQuery(1, 2, 500, "study");
   assert.match(q, /amenity"="library"/);
