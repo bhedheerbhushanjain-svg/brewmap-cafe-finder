@@ -148,9 +148,23 @@ input[type="text"], input[type="search"], select {
 .leaflet-popup-content .pop-links { margin-top: 6px; display: flex; gap: 10px; }
 
 @media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; grid-template-rows: 48vh 1fr; }
-  .map-wrap { order: -1; }
-  .sidebar { border-right: none; }
-  .map-panel { width: 150px; top: 8px; right: 8px; padding: 8px; }
+  /* Let the whole page scroll on phones: map on top, filters + results flow below it. */
+  html, body { height: auto; min-height: 100%; }
+  body { display: block; }
+  .topbar { padding: 8px 12px; gap: 8px; }
+  .search { min-width: 0; }
+  .cats { padding: 8px 12px; }
+  .layout { display: block; min-height: 0; }
+  .map-wrap { height: 42vh; min-height: 260px; }
+  .sidebar { display: block; border-right: none; min-height: 0; }
+  .list { overflow: visible; padding: 10px 10px 40px; }
+  .controls { padding: 10px; gap: 8px; }
+  .chips { gap: 5px; }
+  .chip { padding: 5px 9px; font-size: .82rem; }
+  .hint { display: none; }
+  .map-panel { width: auto; top: 8px; right: 8px; padding: 6px; gap: 6px; }
+  .panel-title { display: none; }
+  .basemaps { grid-template-columns: repeat(3, auto); gap: 4px; }
+  .basemaps button { padding: 6px 8px; font-size: .8rem; }
   .overlay-toggle, #fitBtn { display: none; }
 }
